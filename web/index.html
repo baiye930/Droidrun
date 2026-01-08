@@ -1,0 +1,367 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>DroidRun 可视化控制台</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+            font-family: "Microsoft YaHei", Consolas, monospace;
+        }
+        body {
+            max-width: 1200px;
+            margin: 20px auto;
+            padding: 0 20px;
+            background-color: #f5f5f5;
+        }
+        .container {
+            background: white;
+            padding: 30px;
+            border-radius: 8px;
+            box-shadow: 0 2px 10px rgba(0,0,0,0.1);
+        }
+        h1 {
+            text-align: center;
+            color: #333;
+            margin-bottom: 30px;
+        }
+        .config-group {
+            margin-bottom: 20px;
+        }
+        label {
+            display: block;
+            margin-bottom: 8px;
+            font-weight: bold;
+            color: #555;
+        }
+        input, select, textarea {
+            width: 100%;
+            padding: 10px;
+            border: 1px solid #ddd;
+            border-radius: 4px;
+            font-size: 14px;
+            outline: none;
+            transition: border-color 0.3s;
+        }
+        input:focus, select:focus, textarea:focus {
+            border-color: #409eff;
+        }
+        .btn-group {
+            margin: 20px 0;
+            display: flex;
+            gap: 10px;
+        }
+        button {
+            padding: 10px 20px;
+            border: none;
+            border-radius: 4px;
+            cursor: pointer;
+            font-size: 14px;
+            transition: background-color 0.3s;
+        }
+        #detectBtn {
+            background-color: #67c23a;
+            color: white;
+        }
+        #detectBtn:hover {
+            background-color: #52c41a;
+        }
+        #runBtn {
+            background-color: #409eff;
+            color: white;
+        }
+        #runBtn:hover {
+            background-color: #1890ff;
+        }
+        #stopBtn {
+            background-color: #f56c6c;
+            color: white;
+        }
+        #stopBtn:hover {
+            background-color: #ff4d4f;
+        }
+        .log-container {
+            margin-top: 30px;
+            border: 1px solid #ddd;
+            border-radius: 4px;
+            height: 500px;
+            overflow-y: auto;
+            padding: 10px;
+            background-color: #fafafa;
+            font-size: 14px;
+            line-height: 1.5;
+        }
+        .log-item {
+            margin-bottom: 8px;
+            padding: 4px 8px;
+            border-radius: 2px;
+        }
+        .log-info {
+            color: #333;
+            background-color: #e8f4ff;
+        }
+        .log-error {
+            color: #f56c6c;
+            background-color: #fff2f2;
+        }
+        .log-success {
+            color: #67c23a;
+            background-color: #f0f9eb;
+        }
+        /* 代码块样式 */
+        .code-block {
+            background-color: #282c34;
+            color: #abb2bf;
+            padding: 10px;
+            border-radius: 4px;
+            margin: 8px 0;
+            font-family: Consolas, monospace;
+            white-space: pre-wrap;
+        }
+        /* 加粗文本样式 */
+        .bold-text {
+            font-weight: bold;
+            color: #2c3e50;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>DroidRun 可视化控制台</h1>
+        
+        <!-- 配置区域 -->
+        <div class="config-group">
+            <label for="adbPath">ADB 路径</label>
+            <input type="text" id="adbPath" placeholder="例如：D:\platform-tools\adb.exe">
+        </div>
+
+        <div class="config-group">
+            <label for="apiKey">DeepSeek API Key</label>
+            <input type="text" id="apiKey" placeholder="例如：sk-xxxxxxxxxxxxxxxxxxxxxxxx">
+        </div>
+
+        <div class="config-group">
+            <label for="deviceSelect">目标设备</label>
+            <select id="deviceSelect">
+                <option value="">请先检测设备</option>
+            </select>
+        </div>
+
+        <div class="config-group">
+            <label for="commandText">执行指令（自然语言）</label>
+            <textarea id="commandText" rows="3" placeholder="例如：打开QQ、打开微信、点击设置"></textarea>
+        </div>
+
+        <!-- 按钮区域 -->
+        <div class="btn-group">
+            <button id="detectBtn">检测设备</button>
+            <button id="runBtn">执行指令</button>
+            <button id="stopBtn">停止执行</button>
+        </div>
+
+        <!-- 日志区域 -->
+        <div class="log-container" id="logContainer"></div>
+    </div>
+
+    <script>
+        // 全局变量：日志拼接缓存、SSE连接
+        let logBuffer = '';
+        let sseConnection = null;
+        
+        // 1. 检测设备按钮点击事件
+        document.getElementById('detectBtn').addEventListener('click', async () => {
+            const adbPath = document.getElementById('adbPath').value.trim();
+            if (!adbPath) {
+                addLog('请先填写ADB路径！', 'error');
+                return;
+            }
+
+            addLog('开始检测设备...', 'info');
+            try {
+                const response = await fetch('/detect-devices', {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json'
+                    },
+                    body: JSON.stringify({ adbPath })
+                });
+                const result = await response.json();
+                
+                const deviceSelect = document.getElementById('deviceSelect');
+                deviceSelect.innerHTML = '';
+                
+                if (result.success) {
+                    if (result.devices.length === 0) {
+                        addLog('未检测到任何设备！', 'error');
+                        deviceSelect.innerHTML = '<option value="">未检测到设备</option>';
+                    } else {
+                        addLog(`成功检测到 ${result.devices.length} 台设备！`, 'info');
+                        result.devices.forEach(device => {
+                            const option = document.createElement('option');
+                            option.value = device;
+                            option.textContent = device;
+                            deviceSelect.appendChild(option);
+                        });
+                    }
+                } else {
+                    addLog(`设备检测失败：${result.message}`, 'error');
+                    deviceSelect.innerHTML = '<option value="">检测失败</option>';
+                }
+            } catch (err) {
+                addLog(`检测设备异常：${err.message}`, 'error');
+            }
+        });
+
+        // 2. 执行指令按钮点击事件
+        document.getElementById('runBtn').addEventListener('click', () => {
+            const adbPath = document.getElementById('adbPath').value.trim();
+            const apiKey = document.getElementById('apiKey').value.trim();
+            const device = document.getElementById('deviceSelect').value;
+            const commandText = document.getElementById('commandText').value.trim();
+
+            // 校验参数
+            if (!adbPath) {
+                addLog('请填写ADB路径！', 'error');
+                return;
+            }
+            if (!apiKey) {
+                addLog('请填写DeepSeek API Key！', 'error');
+                return;
+            }
+            if (!device) {
+                addLog('请选择目标设备！', 'error');
+                return;
+            }
+            if (!commandText) {
+                addLog('请填写执行指令！', 'error');
+                return;
+            }
+
+            // 停止之前的SSE连接
+            if (sseConnection) {
+                sseConnection.close();
+                sseConnection = null;
+            }
+
+            // 添加执行日志
+            addLog(`开始执行指令：${commandText}`, 'info');
+            addLog(`目标设备：${device}`, 'info');
+
+            // 构建SSE请求URL（编码参数避免特殊字符问题）
+            const params = new URLSearchParams({
+                adbPath: encodeURIComponent(adbPath),
+                apiKey: encodeURIComponent(apiKey),
+                device: encodeURIComponent(device),
+                commandText: encodeURIComponent(commandText)
+            });
+
+            // 建立SSE连接接收实时日志
+            sseConnection = new EventSource(`/run-command?${params.toString()}`);
+            
+            // 接收日志消息
+            sseConnection.onmessage = (event) => {
+                try {
+                    const data = JSON.parse(event.data);
+                    processLogData(data.log, data.type);
+                    
+                    // 指令执行完成，关闭SSE连接
+                    if (data.finished) {
+                        sseConnection.close();
+                        sseConnection = null;
+                    }
+                } catch (err) {
+                    addLog(`日志解析异常：${err.message}`, 'error');
+                }
+            };
+
+            // SSE连接错误
+            sseConnection.onerror = (err) => {
+                addLog(`SSE连接异常：${err.message}`, 'error');
+                sseConnection.close();
+                sseConnection = null;
+            };
+        });
+
+        // 3. 停止执行按钮点击事件
+        document.getElementById('stopBtn').addEventListener('click', async () => {
+            try {
+                const response = await fetch('/stop-command', {
+                    method: 'POST'
+                });
+                const result = await response.json();
+                addLog(result.message, result.success ? 'info' : 'error');
+                
+                // 关闭SSE连接
+                if (sseConnection) {
+                    sseConnection.close();
+                    sseConnection = null;
+                }
+            } catch (err) {
+                addLog(`停止执行异常：${err.message}`, 'error');
+            }
+        });
+
+        // ========== 核心优化：日志处理函数 ==========
+        function processLogData(logText, type) {
+            // 1. 拼接日志缓存（解决逐字输出问题）
+            logBuffer += logText;
+            
+            // 2. 检测日志结束标记（换行/代码块结束/标点符号）
+            const endMarkers = ['\n', '。', '！', '；', ')', '}', '`', '.', ':', ')'];
+            const hasEndMarker = endMarkers.some(marker => logBuffer.endsWith(marker));
+            
+            // 3. 仅当检测到结束标记时，格式化并输出日志
+            if (hasEndMarker || logBuffer.length > 200) {
+                let formattedLog = logBuffer.trim();
+                
+                // 4. 格式化Markdown样式
+                // 处理加粗文本（**内容**）
+                formattedLog = formattedLog.replace(/\*\*(.*?)\*\*/g, '<span class="bold-text">$1</span>');
+                
+                // 处理代码块（```python ... ```）
+                formattedLog = formattedLog.replace(/```python([\s\S]*?)```/g, '<div class="code-block">$1</div>');
+                
+                // 5. 添加到日志容器
+                if (formattedLog) {
+                    addLog(formattedLog, type);
+                }
+                
+                // 6. 清空缓存
+                logBuffer = '';
+            }
+        }
+
+        // ========== 日志添加函数 ==========
+        function addLog(message, type = 'info') {
+            const logContainer = document.getElementById('logContainer');
+            const logItem = document.createElement('div');
+            
+            // 设置日志类型样式
+            logItem.className = `log-item log-${type}`;
+            
+            // 生成时间戳
+            const now = new Date();
+            const timeStr = now.toTimeString().split(' ')[0];
+            
+            // 设置日志内容（保留HTML格式）
+            logItem.innerHTML = `[${timeStr}] ${message}`;
+            
+            // 添加到容器
+            logContainer.appendChild(logItem);
+            
+            // 自动滚动到底部
+            logContainer.scrollTop = logContainer.scrollHeight;
+        }
+
+        // 页面关闭时关闭SSE连接
+        window.addEventListener('beforeunload', () => {
+            if (sseConnection) {
+                sseConnection.close();
+            }
+        });
+    </script>
+</body>
+</html>
